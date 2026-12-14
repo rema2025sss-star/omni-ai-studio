@@ -1,4 +1,3 @@
-
 name: Build Android APK
 
 on:
@@ -37,12 +36,13 @@ jobs:
         working-directory: project_src/flutter_app
         run: flutter create --platforms=android --org com.omniai --project-name omni_ai_studio .
 
-      - name: Configure Android permissions and release lint
+      - name: Configure Android permissions, SDK 36, and release lint
         working-directory: project_src/flutter_app
         run: |
           python3 - << 'EOF'
           from pathlib import Path
 
+          # 1. AndroidManifest permissions & label
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           if manifest.exists():
               text = manifest.read_text(encoding="utf-8")
@@ -56,6 +56,7 @@ jobs:
               text = text.replace('android:label="omni_ai_studio"', 'android:label="Omni AI • AL-HOUTHIFYI"')
               manifest.write_text(text, encoding="utf-8")
 
+          # 2. Disable release lint crash in app build.gradle
           for fname in ["android/app/build.gradle.kts", "android/app/build.gradle"]:
               p = Path(fname)
               if p.exists():
@@ -70,6 +71,43 @@ jobs:
                           insert_at = idx + len("android {")
                           g = g[:insert_at] + lint_block + g[insert_at:]
                           p.write_text(g, encoding="utf-8")
+
+          # 3. Force compileSdk 36 for all Android library plugins (fixes file_picker AAR check)
+          root_kts = Path("android/build.gradle.kts")
+          if root_kts.exists():
+              txt = root_kts.read_text(encoding="utf-8")
+              if "setCompileSdk" not in txt:
+                  txt += '''
+          subprojects {
+              plugins.withId("com.android.library") {
+                  extensions.findByName("android")?.let { ext ->
+                      try {
+                          ext.javaClass.getMethod("setCompileSdk", Int::class.javaObjectType).invoke(ext, 36)
+                      } catch (_: Exception) {
+                          try {
+                              ext.javaClass.getMethod("compileSdkVersion", Int::class.javaPrimitiveType).invoke(ext, 36)
+                          } catch (_: Exception) {}
+                      }
+                  }
+              }
+          }
+          '''
+                  root_kts.write_text(txt, encoding="utf-8")
+
+          root_groovy = Path("android/build.gradle")
+          if root_groovy.exists():
+              txt = root_groovy.read_text(encoding="utf-8")
+              if "compileSdk 36" not in txt:
+                  txt += '''
+          subprojects {
+              plugins.withId("com.android.library") {
+                  android {
+                      compileSdk 36
+                  }
+              }
+          }
+          '''
+                  root_groovy.write_text(txt, encoding="utf-8")
           EOF
 
       - name: Install dependencies and build APK
